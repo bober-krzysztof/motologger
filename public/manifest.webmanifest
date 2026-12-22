@@ -1,0 +1,1 @@
+{"name": "Książka serwisowa", "short_name": "Serwis moto", "start_url": "./", "display": "standalone", "background_color": "#14171a", "theme_color": "#14171a", "icons": [{"src": "icon.png", "sizes": "512x512", "type": "image/png"}]}

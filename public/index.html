@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="pl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Książka serwisowa motocykli</title>
+<meta name="claude:search" content="Cyfrowa książka serwisowa dla motocykli: garaż z wieloma pojazdami, przeglądy, naprawy, plany, upgrady, przebieg motocykla i części, zdjęcia. Ciemny, nowoczesny układ na telefon i komputer.">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500&family=Barlow+Semi+Condensed:wght@700&display=swap" rel="stylesheet">
+<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon.png"><meta name="theme-color" content="#14171a">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.105.0/dist/umd/supabase.js"></script>
+<style>
+[hidden]{display:none!important}
+:root{box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0);color-scheme:dark;--bg:#14171a;--card:#1e2327;--line:#323a41;--ink:#eef1f3;--mute:#98a3ad;--acc:#ffb000;--bad:#ff6b5e}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Barlow,system-ui,sans-serif;padding:16px}
+.wrap{max-width:1000px;margin:auto}h1,h2,h3,.km{font-family:'Barlow Semi Condensed',system-ui,sans-serif;margin:0;line-height:1.15}h1{font-size:1.7rem}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}.sp{flex:1}
+button,input,select,textarea{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:8px 12px;max-width:100%}
+button{cursor:pointer}button.go,button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#14171a;font-weight:500}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr))}
+.card{background:var(--card);border-radius:10px;padding:14px;min-width:0;overflow-wrap:anywhere}
+.card img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:6px;display:block;margin-bottom:8px}
+.km{font-size:2.4rem;color:var(--acc)}.mute{color:var(--mute);font-size:.92rem}.bad{color:var(--bad)}
+dl{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;margin:0}dt{color:var(--mute)}dd{margin:0}
+dialog{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:12px;width:min(94vw,460px);padding:18px}dialog::backdrop{background:#000a}
+dialog label{display:block;margin:8px 0;color:var(--mute)}dialog label>*{display:block;width:100%;color:var(--ink);background:var(--bg)}
+</style></head><body><div class="wrap">
+<p id="msg" class="mute" role="status"></p><form id="auth" class="card"><h1>Książka serwisowa</h1><div class="row"><input id="em" type="email" placeholder="E-mail" autocomplete="email" required><input id="pw" type="password" placeholder="Hasło (min. 6 znaków)" minlength="6" autocomplete="current-password" required></div><div class="row"><button class="go" value="in">Zaloguj</button><button value="reg">Załóż konto</button><button type="button" id="pkin">Zaloguj passkeyem</button><button type="button" id="forgot">Nie pamiętam hasła</button></div></form><div id="app"></div><p><button id="pkadd" hidden>Dodaj passkey</button> <button id="out" hidden>Wyloguj</button></p></div>
+<dialog id="dlg"></dialog>
+<script>
+const $=id=>document.getElementById(id);
+function h(tag,props,...kids){const e=document.createElement(tag);Object.assign(e,props);e.append(...kids.flat().filter(k=>k!=null&&k!==false&&k!==''));return e}
+const btn=(t,f,c)=>h('button',{type:'button',className:c||'',onclick:f},t);
+const uid=()=>crypto.randomUUID();
+const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+const num=v=>v===''||v==null?null:+v, fmt=n=>(n||0).toLocaleString('pl-PL');
+const sb=supabase.createClient('https://tztgeakflwbswngurvve.supabase.co','sb_publishable_pZtO2aMbE_GJAiuXlen1Ug_r9KuV9mj',{auth:{experimental:{passkey:true}}});
+let user=null,bikes=[],cur=null,tab='Serwis',ready=false,queue=Promise.resolve();
+const say=t=>$('msg').textContent=t||'';
+const bike=()=>bikes.find(b=>b.id===cur);
+/* kolumna bazy : pole w aplikacji */
+const M={name:'name',make:'make',model:'model',year:'year',engine:'engine',vin:'vin',plate:'plate',km:'km',oc_until:'oc',ac_until:'ac',inspection_until:'bt',notes:'notes'};
+const E={title:'title',type:'type',status:'status',date:'date',km:'km',cost:'cost',notes:'notes'};
+const P={name:'name',from_km:'fromKm',off_km:'offKm',prior_km:'prior',limit_km:'limit',notes:'notes'};
+const toRow=(map,o)=>Object.fromEntries(Object.entries(map).map(([c,f])=>{let v=o[f];if(v===''||v===undefined)v=null;if(v!==null&&/km|year/.test(c))v=Math.round(v);return[c,v]}));
+const toObj=(map,r)=>Object.fromEntries(Object.entries(map).map(([c,f])=>[f,r[c]??(/until|date|notes|make|model|engine|vin|plate/.test(c)?'':null)]));
+const ok=r=>{if(r.error)throw r.error;return r.data};
+const CHILD=[
+ ['entries','log',x=>({id:x.id,...toRow(E,x)})],
+ ['parts','gear',x=>({id:x.id,...toRow(P,x),mounted:x.on!=='Zdjęte',photo_path:x.photo?x.photo.id:null})],
+ ['mileage','history',x=>({id:x.id,date:x.date||today(),km:Math.round(x.km)})]];
+async function push(b,old){
+ ok(await sb.from('motorcycles').upsert({id:b.id,...toRow(M,b),km:Math.round(b.km||0)}));
+ for(const[t,key,row]of CHILD){
+  const before=new Map((old?.[key]||[]).map(x=>[x.id,JSON.stringify(row(x))]));
+  const now=(b[key]||[]).map(row),changed=now.filter(r=>{const{motorcycle_id,...c}=r;return before.get(r.id)!==JSON.stringify(c)});
+  if(changed.length)ok(await sb.from(t).upsert(changed.map(r=>({...r,motorcycle_id:b.id}))));
+  const gone=[...before.keys()].filter(id=>!now.some(r=>r.id===id));
+  if(gone.length)ok(await sb.from(t).delete().in('id',gone));
+ }
+ const was=(old?.photos||[]).map(p=>p.id),is=b.photos.map(p=>p.id);
+ for(const path of is.filter(p=>!was.includes(p)))ok(await sb.from('photos').insert({motorcycle_id:b.id,path}));
+ const rm=was.filter(p=>!is.includes(p));if(rm.length)ok(await sb.from('photos').delete().in('path',rm));
+}
+async function load(){
+ await queue;
+ try{
+  const[m,e,p,k,f]=(await Promise.all(['motorcycles','entries','parts','mileage','photos'].map(t=>sb.from(t).select('*')))).map(ok);
+  const paths=[...f.map(x=>x.path),...p.map(x=>x.photo_path).filter(Boolean)],urls={};
+  if(paths.length)ok(await sb.storage.from('photos').createSignedUrls(paths,604800)).forEach(x=>urls[x.path]=x.signedUrl);
+  const pic=id=>id?{id,url:urls[id]}:null,of=(a,id)=>a.filter(x=>x.motorcycle_id===id);
+  bikes=m.map(r=>({id:r.id,...toObj(M,r),
+   log:of(e,r.id).map(x=>({id:x.id,...toObj(E,x)})),
+   gear:of(p,r.id).map(x=>({id:x.id,...toObj(P,x),on:x.mounted?'Zamontowane':'Zdjęte',photo:pic(x.photo_path)})),
+   history:of(k,r.id).sort((a,c)=>a.date.localeCompare(c.date)).map(x=>({id:x.id,date:x.date,km:x.km})),
+   photos:of(f,r.id).map(x=>pic(x.path))}));
+  ready=true;say();render();
+ }catch(e){say('Nie udało się wczytać danych: '+e.message)}
+}
+function save(b){
+ (b.history||[]).forEach(x=>x.id=x.id||uid());
+ const i=bikes.findIndex(x=>x.id===b.id),old=bikes[i];if(i<0)bikes.push(b);else bikes[i]=b;render();
+ queue=queue.then(()=>push(b,old)).then(()=>say(),e=>{say('Nie zapisano: '+e.message);setTimeout(load,3000)});
+}
+const edit=f=>{const b=JSON.parse(JSON.stringify(bike()));f(b);return save(b)};
+
+/* fields: [key,label,type,options] */
+function form(title,fields,val,done,remove){
+ const d=$('dlg'),els={};
+ const rows=fields.map(([k,l,t,o])=>{
+  const el=t==='select'?h('select',{},o.map(x=>h('option',{value:x},x))):t==='area'?h('textarea',{rows:3}):h('input',{type:t||'text'});
+  if(t==='number'){el.min=0;el.step='any'}if(t==='file')el.accept='image/*';
+  else el.value=val[k]??(t==='date'?today():t==='select'?o[0]:'');
+  if(k==='name'||k==='title')el.required=true;els[k]=el;return h('label',{},l,el)});
+ let sure=false;
+ const del=remove&&btn('Usuń',()=>{if(!sure){sure=true;del.textContent='Na pewno usunąć?';return}d.close();remove()},'bad');
+ const ok=h('button',{className:'go'},'Zapisz');
+ const f=h('form',{},h('h2',{},title),rows,h('div',{className:'row'},del,h('span',{className:'sp'}),btn('Anuluj',()=>d.close()),ok));
+ f.onsubmit=async e=>{e.preventDefault();ok.disabled=true;
+  const o={};for(const[k,,t]of fields)if(t!=='file')o[k]=t==='number'?num(els[k].value):els[k].value.trim();
+  try{if(els.file&&els.file.files[0])o.file=await upload(els.file.files[0]);d.close();done(o)}
+  catch(err){ok.disabled=false;say('Nie udało się dodać zdjęcia.');d.close()}};
+ d.replaceChildren(f);d.showModal();
+}
+async function upload(file){
+ const img=await createImageBitmap(file),s=Math.min(1,1600/Math.max(img.width,img.height));
+ const c=h('canvas',{width:img.width*s,height:img.height*s});c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+ const path=user+'/'+uid()+'.jpg',blob=await new Promise(r=>c.toBlob(r,'image/jpeg',.85));
+ ok(await sb.storage.from('photos').upload(path,blob,{contentType:'image/jpeg'}));
+ return {id:path,url:ok(await sb.storage.from('photos').createSignedUrl(path,604800)).signedUrl};
+}
+const dropImg=p=>{if(p)sb.storage.from('photos').remove([p.id])};
+const photoField=()=>[['file','Zdjęcie','file']];
+const BIKE=[['name','Nazwa własna'],['make','Marka'],['model','Model'],['year','Rocznik','number'],['engine','Pojemność / silnik'],['vin','VIN'],['plate','Nr rejestracyjny'],['oc','OC ważne do','date'],['ac','AC ważne do','date'],['bt','Badanie techniczne ważne do','date'],['notes','Inne informacje','area']];
+function bikeForm(b){
+ form(b?'Dane motocykla':'Nowy motocykl',b?BIKE:[...BIKE,['km','Przebieg (km)','number']],{oc:'',ac:'',bt:'',...b},o=>{
+  if(b)edit(x=>Object.assign(x,o));else{const n={id:uid(),log:[],gear:[],photos:[],...o,km:o.km||0};cur=n.id;save(n)}},
+  b&&(async()=>{b.photos.forEach(dropImg);b.gear.forEach(g=>dropImg(g.photo));bikes=bikes.filter(x=>x.id!==b.id);cur=null;render();
+   queue=queue.then(async()=>ok(await sb.from('motorcycles').delete().eq('id',b.id))).catch(e=>say('Nie usunięto: '+e.message));}));
+}
+const LOG=[['title','Co zrobione / do zrobienia'],['type','Rodzaj','select',['Serwis','Przegląd','Naprawa','Upgrade','Zmiana','Inne']],['status','Status','select',['Wykonane','Zaplanowane']],['date','Data (lub termin)','date'],['km','Przebieg (lub przy ilu km)','number'],['cost','Koszt (zł)','number'],['notes','Notatki, użyte części','area']];
+const raise=(b,km)=>{if(km>b.km)b.km=km};
+function logForm(e,status){
+ form(e?'Edytuj wpis':'Nowy wpis',LOG,e||{status,km:status==='Zaplanowane'?'':bike().km},o=>edit(b=>{
+  const i=b.log.findIndex(x=>e&&x.id===e.id);o.id=e?e.id:uid();if(i<0)b.log.push(o);else b.log[i]=o;
+  if(o.status==='Wykonane')raise(b,o.km)}),e&&(()=>edit(b=>b.log=b.log.filter(x=>x.id!==e.id))));
+}
+/* przebieg części = poprzedni + to, co przejechała na tym motocyklu */
+const gearKm=(g,b)=>(g.prior||0)+Math.max(0,(g.on==='Zdjęte'?g.offKm??g.fromKm:b.km)-(g.fromKm||0));
+function gearForm(g){
+ const F=[['name','Nazwa części / wyposażenia'],['on','Stan','select',['Zamontowane','Zdjęte']],['fromKm','Zamontowane przy przebiegu motocykla (km)','number'],['offKm','Zdjęte przy przebiegu (km)','number'],['prior','Przebieg części przed montażem (km)','number'],['limit','Wymiana / kontrola po (km)','number'],['notes','Notatki','area'],...photoField()];
+ form(g?'Edytuj część':'Nowa część',F,g||{fromKm:bike().km},o=>edit(b=>{
+  if(o.on==='Zdjęte'&&o.offKm==null)o.offKm=b.km;
+  const {file,...d}=o;if(file&&g)dropImg(g.photo);
+  const n={...d,id:g?g.id:uid(),photo:file||(g&&g.photo)||null},i=b.gear.findIndex(x=>x.id===n.id);
+  if(i<0)b.gear.push(n);else b.gear[i]=n}),g&&(()=>{dropImg(g.photo);edit(b=>b.gear=b.gear.filter(x=>x.id!==g.id))}));
+}
+const img=p=>p&&h('img',{src:p.url,alt:'Zdjęcie',loading:'lazy'});
+const due=(e,b)=>(e.date&&e.date<=today())||(e.km!=null&&e.km<=b.km);
+const soon=d=>d&&(new Date(d)-new Date(today()))/864e5<=30;
+
+function render(){
+ if(!ready)return;
+ const A=$('app'),b=bike();
+ if(!b){A.replaceChildren(h('div',{className:'row'},h('h1',{},'Mój garaż'),h('span',{className:'sp'}),btn('Dodaj motocykl',()=>bikeForm(),'go')),
+  bikes.length?h('div',{className:'grid'},bikes.map(x=>h('div',{className:'card'},img(x.photos[0]),h('h2',{},x.name),h('div',{className:'mute'},[x.make,x.model,x.year].filter(Boolean).join(' ')),h('div',{className:'km'},fmt(x.km)+' km'),btn('Otwórz',()=>{cur=x.id;tab='Serwis';render()})))):h('p',{},'Garaż jest pusty. Dodaj pierwszy motocykl.'));return}
+ const warn=[['OC',b.oc],['AC',b.ac],['Badanie techniczne',b.bt]].filter(x=>soon(x[1])).map(x=>x[0]+': termin '+x[1]);
+ b.log.filter(e=>e.status==='Zaplanowane'&&due(e,b)).forEach(e=>warn.push('Do zrobienia: '+e.title));
+ b.gear.filter(g=>g.on!=='Zdjęte'&&g.limit&&gearKm(g,b)>=g.limit).forEach(g=>warn.push('Sprawdź lub wymień: '+g.name));
+ let body;
+ const entry=e=>h('div',{className:'card'},h('h3',{},e.title),h('div',{className:'mute'+(e.status==='Zaplanowane'&&due(e,b)?' bad':'')},[e.type,e.date,e.km!=null&&fmt(e.km)+' km',e.cost!=null&&fmt(e.cost)+' zł'].filter(Boolean).join(', ')),h('p',{},e.notes),btn('Edytuj',()=>logForm(e)));
+ if(tab==='Serwis'||tab==='Plany'){
+  const st=tab==='Serwis'?'Wykonane':'Zaplanowane',L=b.log.filter(e=>e.status===st).sort((a,c)=>(c.date||'').localeCompare(a.date||''));if(tab==='Plany')L.reverse();
+  body=[h('div',{className:'row'},btn('Dodaj wpis',()=>logForm(null,st),'go'),tab==='Serwis'&&h('span',{className:'mute'},'Łączny koszt: '+fmt(L.reduce((s,e)=>s+(e.cost||0),0))+' zł')),h('div',{className:'grid'},L.map(entry)),!L.length&&h('p',{className:'mute'},'Brak wpisów.')];
+ }else if(tab==='Części'){
+  body=[h('div',{className:'row'},btn('Dodaj część',()=>gearForm(),'go')),h('div',{className:'grid'},b.gear.map(g=>{const k=gearKm(g,b);return h('div',{className:'card'},img(g.photo),h('h3',{},g.name),h('div',{className:g.limit&&k>=g.limit?'bad':'mute'},g.on+', przejechane '+fmt(k)+' km'+(g.limit?' z '+fmt(g.limit):'')),h('p',{},g.notes),btn('Edytuj',()=>gearForm(g)))})),!b.gear.length&&h('p',{className:'mute'},'Dodaj np. opony, łańcuch, akumulator, kufry lub kask.')];
+ }else if(tab==='Zdjęcia'){
+  body=[h('div',{className:'row'},photoField().length?btn('Dodaj zdjęcie',()=>form('Nowe zdjęcie',photoField(),{},o=>o.file&&edit(x=>x.photos.push(o.file))),'go'):h('span',{},'Dodawanie zdjęć jest tu niedostępne.')),
+   h('div',{className:'grid'},b.photos.map((p,i)=>{let sure=false;const del=btn('Usuń',()=>{if(!sure){sure=true;del.textContent='Na pewno?';return}dropImg(p);edit(x=>x.photos.splice(i,1))});return h('div',{className:'card'},img(p),del)}))];
+ }else body=[h('div',{className:'card'},h('dl',{},BIKE.slice(1).filter(([k])=>b[k]).map(([k,l])=>[h('dt',{},l),h('dd',{},String(b[k]))])),h('div',{className:'row'},btn('Edytuj dane',()=>bikeForm(b)))),
+   h('div',{className:'card'},h('h3',{},'Historia przebiegu'),(b.history||[]).slice(-10).reverse().map(x=>h('div',{},x.date+': '+fmt(x.km)+' km')))];
+ A.replaceChildren(h('div',{className:'row'},btn('‹ Garaż',()=>{cur=null;render()}),h('h1',{},b.name)),
+  h('div',{className:'card'},h('div',{className:'km'},fmt(b.km)+' km'),btn('Zaktualizuj przebieg',()=>form('Aktualny przebieg',[['km','Przebieg (km)','number'],['date','Data','date']],{km:b.km},o=>o.km!=null&&edit(x=>{x.km=o.km;(x.history=x.history||[]).push(o)})),'go'),' ',btn('Edytuj dane i terminy',()=>bikeForm(b)),h('div',{className:'mute'},[['OC',b.oc],['AC',b.ac],['Badanie techniczne',b.bt]].map(x=>x[0]+': '+(x[1]||'brak daty')).join(', ')),warn.map(w=>h('div',{className:'bad'},w))),
+  h('div',{className:'row'},['Serwis','Plany','Części','Zdjęcia','Dane'].map(t=>{const x=btn(t,()=>{tab=t;render()});x.ariaPressed=t===tab;return x})),...body.filter(Boolean));
+}
+$('auth').onsubmit=async e=>{
+ e.preventDefault();const c={email:$('em').value,password:$('pw').value},reg=e.submitter.value==='reg';say('Chwila…');
+ const{data,error}=reg?await sb.auth.signUp({...c,options:{emailRedirectTo:location.origin+location.pathname}}):await sb.auth.signInWithPassword(c);
+ say(error?error.message:reg&&!data.session?'Sprawdź e-mail i potwierdź konto.':'');
+};
+$('pkin').hidden=!window.PublicKeyCredential;
+$('pkin').onclick=async()=>{const{error}=await sb.auth.signInWithPasskey();say(error?error.message:'')};
+$('pkadd').onclick=async()=>{const{error}=await sb.auth.registerPasskey();say(error?error.message:'Passkey dodany.')};
+$('out').onclick=()=>sb.auth.signOut();
+$('forgot').onclick=async()=>{
+ if(!$('em').value||!$('em').checkValidity()){say('Najpierw wpisz swój e-mail.');return}
+ const{error}=await sb.auth.resetPasswordForEmail($('em').value,{redirectTo:location.origin+'/'});
+ say(error?error.message:'Jeśli konto istnieje, wyślemy link do zmiany hasła.');
+};
+function newPassword(){
+ const p=h('input',{type:'password',minLength:6,required:true,autocomplete:'new-password'}),info=h('p',{className:'bad'});
+ const f=h('form',{},h('h2',{},'Ustaw nowe hasło'),h('label',{},'Nowe hasło (min. 6 znaków)',p),info,h('button',{className:'go'},'Zapisz hasło'));
+ f.onsubmit=async e=>{e.preventDefault();const{error}=await sb.auth.updateUser({password:p.value});
+  if(error){info.textContent=error.message;return}$('dlg').close();say('Hasło zmienione.')};
+ $('dlg').replaceChildren(f);$('dlg').showModal();
+}
+sb.auth.onAuthStateChange((ev,s)=>{
+ if(ev==='PASSWORD_RECOVERY')setTimeout(newPassword);
+ const id=s?.user.id||null;$('auth').hidden=!!id;$('out').hidden=!id;$('pkadd').hidden=!id||!window.PublicKeyCredential;
+ if(id===user)return;user=id;ready=false;bikes=[];cur=null;$('app').textContent='';
+ if(id){say('Wczytuję garaż…');setTimeout(load)}else say();
+});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&user&&!$('dlg').open)load()});
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+</script></body></html>
