@@ -24,6 +24,7 @@ dialog label{display:block;margin:8px 0;color:var(--mute)}dialog label>*{display
 </style></head><body><div class="wrap">
 <p id="msg" class="mute" role="status"></p><form id="auth" class="card"><h1>Książka serwisowa</h1><div class="row"><input id="em" type="email" placeholder="E-mail" autocomplete="email" required><input id="pw" type="password" placeholder="Hasło (min. 6 znaków)" minlength="6" autocomplete="current-password" required></div><div class="row"><button class="go" value="in">Zaloguj</button><button value="reg">Załóż konto</button><button type="button" id="pkin">Zaloguj passkeyem</button><button type="button" id="forgot">Nie pamiętam hasła</button></div></form><div id="app"></div><p><button id="out" hidden>Wyloguj</button></p></div>
 <dialog id="dlg"></dialog>
+ 
 <script>
 const $=id=>document.getElementById(id);
 function h(tag,props,...kids){const e=document.createElement(tag);Object.assign(e,props);e.append(...kids.flat().filter(k=>k!=null&&k!==false&&k!==''));return e}
