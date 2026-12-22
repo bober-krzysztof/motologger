@@ -35,6 +35,7 @@ const sb=supabase.createClient('https://tztgeakflwbswngurvve.supabase.co','sb_pu
 let user=null,bikes=[],cur=null,tab='Serwis',ready=false,queue=Promise.resolve();
 const say=t=>$('msg').textContent=t||'';
 const bike=()=>bikes.find(b=>b.id===cur);
+ 
 /* kolumna bazy : pole w aplikacji */
 const M={name:'name',make:'make',model:'model',year:'year',engine:'engine',vin:'vin',plate:'plate',km:'km',oc_until:'oc',ac_until:'ac',inspection_until:'bt',notes:'notes'};
 const E={title:'title',type:'type',status:'status',date:'date',km:'km',cost:'cost',notes:'notes'};
