@@ -22,7 +22,7 @@ dl{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;margin:0}dt{color:va
 dialog{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:12px;width:min(94vw,460px);padding:18px}dialog::backdrop{background:#000a}
 dialog label{display:block;margin:8px 0;color:var(--mute)}dialog label>*{display:block;width:100%;color:var(--ink);background:var(--bg)}
 </style></head><body><div class="wrap">
-<p id="msg" class="mute" role="status"></p><form id="auth" class="card"><h1>Książka serwisowa</h1><div class="row"><input id="em" type="email" placeholder="E-mail" autocomplete="email" required><input id="pw" type="password" placeholder="Hasło (min. 6 znaków)" minlength="6" autocomplete="current-password" required></div><div class="row"><button class="go" value="in">Zaloguj</button><button value="reg">Załóż konto</button><button type="button" id="pkin">Zaloguj passkeyem</button><button type="button" id="forgot">Nie pamiętam hasła</button></div></form><div id="app"></div><p><button id="pkadd" hidden>Dodaj passkey</button> <button id="out" hidden>Wyloguj</button></p></div>
+<p id="msg" class="mute" role="status"></p><form id="auth" class="card"><h1>Książka serwisowa</h1><div class="row"><input id="em" type="email" placeholder="E-mail" autocomplete="email" required><input id="pw" type="password" placeholder="Hasło (min. 6 znaków)" minlength="6" autocomplete="current-password" required></div><div class="row"><button class="go" value="in">Zaloguj</button><button value="reg">Załóż konto</button><button type="button" id="pkin">Zaloguj passkeyem</button><button type="button" id="forgot">Nie pamiętam hasła</button></div></form><div id="app"></div><p><button id="out" hidden>Wyloguj</button></p></div>
 <dialog id="dlg"></dialog>
 <script>
 const $=id=>document.getElementById(id);
@@ -164,10 +164,23 @@ $('auth').onsubmit=async e=>{
  e.preventDefault();const c={email:$('em').value,password:$('pw').value},reg=e.submitter.value==='reg';say('Chwila…');
  const{data,error}=reg?await sb.auth.signUp({...c,options:{emailRedirectTo:location.origin+location.pathname}}):await sb.auth.signInWithPassword(c);
  say(error?error.message:reg&&!data.session?'Sprawdź e-mail i potwierdź konto.':'');
+ if(!error&&data.session)offerPasskey(data.session.user.id);
 };
 $('pkin').hidden=!window.PublicKeyCredential;
 $('pkin').onclick=async()=>{const{error}=await sb.auth.signInWithPasskey();say(error?error.message:'')};
-$('pkadd').onclick=async()=>{const{error}=await sb.auth.registerPasskey();say(error?error.message:'Passkey dodany.')};
+function offerPasskey(id){
+ const key='pk:'+id;
+ try{if(!window.PublicKeyCredential||localStorage.getItem(key))return}catch(e){}
+ const info=h('p',{className:'bad'});
+ const add=btn('Dodaj passkey',async()=>{
+  const{error}=await sb.auth.registerPasskey();
+  if(error){info.textContent=error.message;return}
+  try{localStorage.setItem(key,'1')}catch(e){}
+  $('dlg').close();say('Passkey dodany.');
+ },'go');
+ $('dlg').replaceChildren(h('h2',{},'Logować się szybciej?'),h('p',{},'Dodaj passkey i następnym razem zaloguj się twarzą, palcem lub PIN-em.'),info,h('div',{className:'row'},btn('Nie teraz',()=>$('dlg').close()),h('span',{className:'sp'}),add));
+ $('dlg').showModal();
+}
 $('out').onclick=()=>sb.auth.signOut();
 $('forgot').onclick=async()=>{
  if(!$('em').value||!$('em').checkValidity()){say('Najpierw wpisz swój e-mail.');return}
@@ -183,7 +196,7 @@ function newPassword(){
 }
 sb.auth.onAuthStateChange((ev,s)=>{
  if(ev==='PASSWORD_RECOVERY')setTimeout(newPassword);
- const id=s?.user.id||null;$('auth').hidden=!!id;$('out').hidden=!id;$('pkadd').hidden=!id||!window.PublicKeyCredential;
+ const id=s?.user.id||null;$('auth').hidden=!!id;$('out').hidden=!id;
  if(id===user)return;user=id;ready=false;bikes=[];cur=null;$('app').textContent='';
  if(id){say('Wczytuję garaż…');setTimeout(load)}else say();
 });
